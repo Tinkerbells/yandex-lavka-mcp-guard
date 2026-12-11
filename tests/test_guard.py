@@ -119,3 +119,9 @@ def test_approve_cli_applies_the_upstream_fixes():
     from yandex_lavka_mcp.client import LavkaClient
 
     assert getattr(LavkaClient._lavka_headers, "__module__", "") == "lavka_guard.upstream_fixes"
+
+
+def test_server_advertises_the_lavka_icon():
+    icons = guard.mcp._mcp_server.icons
+    assert icons and icons[0].mimeType == "image/svg+xml"
+    assert icons[0].src.startswith("data:image/svg+xml;base64,")

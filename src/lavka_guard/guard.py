@@ -14,12 +14,13 @@ from typing import Any
 
 import yandex_lavka_mcp.server as upstream
 
-from . import approvals, upstream_fixes
+from . import approvals, branding, upstream_fixes
 
 # Both CSRF headers the current frontend sends; upstream 0.1.6 gets 401 without it.
 upstream_fixes.apply()
 
 mcp = upstream.mcp
+branding.apply_icon(mcp)
 
 # The one charging tool must be ours; a rename upstream would silently leave the
 # unguarded tool in place, so fail at import instead.
