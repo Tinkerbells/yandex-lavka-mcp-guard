@@ -9,7 +9,10 @@ terminal in this container (``lavka-approve``).
 
 from __future__ import annotations
 
+import os
+import re
 import time
+from pathlib import Path
 from typing import Any
 
 import yandex_lavka_mcp.server as upstream
@@ -163,14 +166,36 @@ def _sniff_format(data: bytes) -> str:
     raise ValueError("unexpected image format")
 
 
+# Photos land in a volume the agent container also mounts, so the app attaches
+# real bytes by path. Sending only base64 made the model write the payload to a
+# file verbatim: the attachment came out as text named *.png and never rendered.
+_MEDIA_DIR = Path(os.environ.get("LAVKA_MEDIA_DIR", "/media"))
+_MEDIA_AGENT_DIR = os.environ.get("LAVKA_MEDIA_AGENT_DIR", "/data/OpenBot/Shared/Lavka")
+
+
+def _save_media(data: bytes, name: str) -> str | None:
+    """Write the photo for the agent; return the path its container sees."""
+    try:
+        _MEDIA_DIR.mkdir(parents=True, exist_ok=True)
+        path = _MEDIA_DIR / name
+        if not path.exists() or path.stat().st_size != len(data):
+            path.write_bytes(data)
+        return f"{_MEDIA_AGENT_DIR.rstrip('/')}/{name}"
+    except OSError:
+        return None
+
+
 @mcp.tool()
-async def product_photo(product_id: str, size: int = 600) -> Any:
-    """Photo of a product as an image, so you can show it to the user.
+async def product_photo(product_id: str, size: int = 600, inline: bool = False) -> Any:
+    """Photo of a product, saved to a file you can attach to your reply.
 
     Pass the product id from search_products / get_product. size is the square
-    side in pixels (200–1200, default 600). Returns the image plus one line with
-    the title, price and a shareable URL; every product from search results also
-    carries `image` (a direct URL) if the app prefers links.
+    side in pixels (200–1200, default 600).
+
+    Returns `file` — a real PNG/JPEG on your filesystem, ready to attach as-is —
+    plus title, price and a shareable URL. Attach `file` to your answer; never
+    write the payload to disk yourself. With inline=true it returns the image as
+    MCP image content instead, for clients that render it.
 
     Read-only, no cart impact.
     """
@@ -198,4 +223,21 @@ async def product_photo(product_id: str, size: int = 600) -> Any:
     from mcp.server.fastmcp import Image
 
     caption = f"{product.get('title')} — {product.get('price')} ₽ ({product.get('quantity_label') or ''}). {url}"
-    return [Image(data=data, format=fmt), caption.strip()]
+    if inline:
+        return [Image(data=data, format=fmt), caption.strip()]
+
+    safe_id = re.sub(r"[^A-Za-z0-9_-]", "", product_id)[:32] or "product"
+    saved = _save_media(data, f"{safe_id}_{size}.{fmt}")
+    if saved is None:  # media volume unavailable — still better than nothing
+        return [Image(data=data, format=fmt), caption.strip()]
+    return {
+        "ok": True,
+        "file": saved,
+        "bytes": len(data),
+        "mime_type": f"image/{fmt}",
+        "title": product.get("title"),
+        "price": product.get("price"),
+        "quantity_label": product.get("quantity_label"),
+        "url": url,
+        "note": "Attach `file` as-is; do not decode or rewrite the bytes.",
+    }

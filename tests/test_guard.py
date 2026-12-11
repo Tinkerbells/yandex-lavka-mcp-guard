@@ -139,7 +139,7 @@ def test_sniff_format_recognizes_common_web_images():
         guard._sniff_format(b"GIF89a")
 
 
-def _photo_env(monkeypatch, product, payload=PNG):
+def _photo_env(monkeypatch, product, payload=PNG, tmp_path=None):
     async def fake_with_client(fn, **kwargs):
         return product
 
@@ -149,24 +149,41 @@ def _photo_env(monkeypatch, product, payload=PNG):
 
     monkeypatch.setattr(guard.upstream, "_with_client", fake_with_client)
     monkeypatch.setattr(guard, "_fetch_image", fake_fetch)
+    if tmp_path is not None:
+        monkeypatch.setattr(guard, "_MEDIA_DIR", tmp_path)
+        monkeypatch.setattr(guard, "_MEDIA_AGENT_DIR", "/data/OpenBot/Shared/Lavka")
     return fake_fetch
 
 
-def test_product_photo_returns_image_and_caption(monkeypatch):
+def test_product_photo_saves_real_bytes_for_the_agent(monkeypatch, tmp_path):
+    """The attachment must be an image, not base64 text named .png."""
     seen = _photo_env(monkeypatch, {
         "image": "https://img/x/600x600", "title": "Молоко", "price": 99.0, "quantity_label": "900 мл",
-    })
-    out = asyncio.run(guard.product_photo("pid"))
-    assert isinstance(out, list) and len(out) == 2
-    assert out[0].to_image_content().mimeType == "image/png"
-    assert "Молоко" in out[1] and "99.0" in out[1]
+    }, tmp_path=tmp_path)
+    out = asyncio.run(guard.product_photo("pid1"))
+    assert out["ok"] is True and out["mime_type"] == "image/png"
+    assert out["file"].startswith("/data/OpenBot/Shared/Lavka/pid1_600.png")
+    saved = tmp_path / "pid1_600.png"
+    assert saved.read_bytes() == PNG, "the file must hold the image itself"
+    assert out["title"] == "Молоко" and out["price"] == 99.0
     assert seen.url == "https://img/x/600x600"
 
 
-def test_product_photo_clamps_size(monkeypatch):
-    seen = _photo_env(monkeypatch, {"image": "https://img/x/600x600", "title": "T", "price": 1.0})
-    asyncio.run(guard.product_photo("pid", size=5000))
+def test_product_photo_inline_returns_image_content(monkeypatch, tmp_path):
+    _photo_env(monkeypatch, {"image": "https://img/x/600x600", "title": "T", "price": 1.0}, tmp_path=tmp_path)
+    out = asyncio.run(guard.product_photo("pid", inline=True))
+    assert isinstance(out, list) and len(out) == 2
+    assert out[0].to_image_content().mimeType == "image/png"
+    assert not list(tmp_path.iterdir()), "inline mode must not leave a file"
+
+
+def test_product_photo_clamps_size(monkeypatch, tmp_path):
+    seen = _photo_env(
+        monkeypatch, {"image": "https://img/x/600x600", "title": "T", "price": 1.0}, tmp_path=tmp_path
+    )
+    out = asyncio.run(guard.product_photo("pid", size=5000))
     assert seen.url == "https://img/x/1200x1200"
+    assert out["file"].endswith("_1200.png")
 
 
 def test_product_photo_without_photo_is_a_clear_refusal(monkeypatch):
