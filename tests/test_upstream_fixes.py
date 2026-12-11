@@ -83,3 +83,28 @@ def test_apply_is_idempotent():
         patched = LavkaClient.add_to_cart
     uf.apply()
     assert LavkaClient.add_to_cart is patched
+
+
+def test_real_trim_product_gains_an_image_url():
+    from yandex_lavka_mcp.client import LavkaClient
+    from lavka_guard import upstream_fixes as uf
+
+    uf.apply()
+    raw = {
+        "id": "pid-1",
+        "title": "Молоко",
+        "price": 99.0,
+        "snippetImage": {"url": "https://img/get-grocery-goods/x/{w}x{h}"},
+    }
+    # Upstream's _trim_product is a staticmethod: the patch must keep that shape.
+    trimmed = LavkaClient._trim_product(raw)
+    assert trimmed["image"] == "https://img/get-grocery-goods/x/600x600"
+
+
+def test_image_url_falls_back_to_templates_and_ignores_missing():
+    from lavka_guard import upstream_fixes as uf
+
+    assert uf._image_url({"imageUrlTemplates": ["https://t/{w}x{h}"]}) == "https://t/600x600"
+    assert uf._image_url({"imageUrlTemplates": ["https://t/{w}x{h}"]}, size=300) == "https://t/300x300"
+    assert uf._image_url({}) is None
+    assert uf._image_url({"snippetImage": "nope"}) is None

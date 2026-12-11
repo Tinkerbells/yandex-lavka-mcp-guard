@@ -126,3 +126,76 @@ def order_approval_status() -> dict[str, Any]:
             else None
         ),
     }
+
+
+# --- product photos -------------------------------------------------------
+
+_IMAGE_UA = {
+    "User-Agent": (
+        "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/156.0.0.0 Safari/537.36"
+    ),
+    # Png/jpeg only: the CDN honours Accept, and some chat renderers skip webp.
+    "Accept": "image/png,image/jpeg;q=0.9",
+}
+_MAX_IMAGE_BYTES = 8 * 1024 * 1024
+
+
+async def _fetch_image(url: str) -> bytes:
+    import httpx
+
+    async with httpx.AsyncClient(timeout=httpx.Timeout(15.0), follow_redirects=True) as client:
+        resp = await client.get(url, headers=_IMAGE_UA)
+        resp.raise_for_status()
+        data = resp.content
+    if len(data) > _MAX_IMAGE_BYTES:
+        raise ValueError(f"image is {len(data)} bytes, refusing to inline it")
+    return data
+
+
+def _sniff_format(data: bytes) -> str:
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if data[:3] == b"\xff\xd8\xff":
+        return "jpeg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    raise ValueError("unexpected image format")
+
+
+@mcp.tool()
+async def product_photo(product_id: str, size: int = 600) -> Any:
+    """Photo of a product as an image, so you can show it to the user.
+
+    Pass the product id from search_products / get_product. size is the square
+    side in pixels (200–1200, default 600). Returns the image plus one line with
+    the title, price and a shareable URL; every product from search results also
+    carries `image` (a direct URL) if the app prefers links.
+
+    Read-only, no cart impact.
+    """
+    size = max(200, min(1200, int(size)))
+    try:
+        product = await upstream._with_client(
+            lambda client: client.get_product(product_id), require_location=False
+        )
+    except Exception as exc:  # noqa: BLE001 — surface the reason, don't paper over it
+        return _refuse(f"Could not load product {product_id}: {exc}")
+
+    url = product.get("image")
+    if not url:
+        return _refuse(
+            f"Product {product_id} has no photo in the catalog.",
+            title=product.get("title"),
+        )
+    url = url.replace("600x600", f"{size}x{size}")
+    try:
+        data = await _fetch_image(url)
+        fmt = _sniff_format(data)
+    except Exception as exc:  # noqa: BLE001
+        return _refuse(f"Could not fetch the photo: {exc}", image=url, title=product.get("title"))
+
+    from mcp.server.fastmcp import Image
+
+    caption = f"{product.get('title')} — {product.get('price')} ₽ ({product.get('quantity_label') or ''}). {url}"
+    return [Image(data=data, format=fmt), caption.strip()]

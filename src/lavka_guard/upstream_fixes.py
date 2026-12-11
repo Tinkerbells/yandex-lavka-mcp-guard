@@ -68,6 +68,7 @@ def apply() -> None:
     LavkaClient._ensure_csrf = _ensure_csrf
     LavkaClient._lavka_headers = _lavka_headers
     _patch_add_to_cart()
+    _patch_trim_product()
 
 
 # --- add_to_cart: the API now requires a numeric price for NEW items --------
@@ -98,3 +99,43 @@ def _patch_add_to_cart() -> None:
     if getattr(LavkaClient.add_to_cart, "__lavka_patched__", False):
         return
     LavkaClient.add_to_cart = _add_to_cart
+
+
+# --- product images --------------------------------------------------------
+#
+# The product payload carries `snippetImage.url` / `imageUrlTemplates` with a
+# `{w}x{h}` placeholder, but `_trim_product` drops them, so agents had no way to
+# show a photo. Keep a ready-to-use URL in every trimmed product.
+
+_original_trim_product = LavkaClient._trim_product
+
+
+def _image_url(product: dict[str, Any], size: int = 600) -> str | None:
+    if not isinstance(product, dict):
+        return None
+    snippet = product.get("snippetImage")
+    if isinstance(snippet, dict) and isinstance(snippet.get("url"), str):
+        return snippet["url"].replace("{w}x{h}", f"{size}x{size}")
+    templates = product.get("imageUrlTemplates")
+    if isinstance(templates, list) and templates and isinstance(templates[0], str):
+        return templates[0].replace("{w}x{h}", f"{size}x{size}")
+    return None
+
+
+def _trim_product(item: dict[str, Any]):
+    # Upstream declares it a staticmethod, so the patch must accept one argument.
+    detail = _original_trim_product(item)
+    if isinstance(detail, dict):
+        url = _image_url(item)
+        if url:
+            detail["image"] = url
+    return detail
+
+
+_trim_product.__lavka_patched__ = True
+
+
+def _patch_trim_product() -> None:
+    if getattr(LavkaClient._trim_product, "__lavka_patched__", False):
+        return
+    LavkaClient._trim_product = staticmethod(_trim_product)

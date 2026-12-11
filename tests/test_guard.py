@@ -125,3 +125,56 @@ def test_server_advertises_the_lavka_icon():
     icons = guard.mcp._mcp_server.icons
     assert icons and icons[0].mimeType == "image/svg+xml"
     assert icons[0].src.startswith("data:image/svg+xml;base64,")
+
+
+PNG = b"\x89PNG\r\n\x1a\n" + b"0" * 32
+JPEG = b"\xff\xd8\xff\xe0" + b"0" * 32
+
+
+def test_sniff_format_recognizes_common_web_images():
+    assert guard._sniff_format(PNG) == "png"
+    assert guard._sniff_format(JPEG) == "jpeg"
+    assert guard._sniff_format(b"RIFF\x00\x00\x00\x00WEBPVP8 ") == "webp"
+    with pytest.raises(ValueError):
+        guard._sniff_format(b"GIF89a")
+
+
+def _photo_env(monkeypatch, product, payload=PNG):
+    async def fake_with_client(fn, **kwargs):
+        return product
+
+    async def fake_fetch(url):
+        fake_fetch.url = url
+        return payload
+
+    monkeypatch.setattr(guard.upstream, "_with_client", fake_with_client)
+    monkeypatch.setattr(guard, "_fetch_image", fake_fetch)
+    return fake_fetch
+
+
+def test_product_photo_returns_image_and_caption(monkeypatch):
+    seen = _photo_env(monkeypatch, {
+        "image": "https://img/x/600x600", "title": "Молоко", "price": 99.0, "quantity_label": "900 мл",
+    })
+    out = asyncio.run(guard.product_photo("pid"))
+    assert isinstance(out, list) and len(out) == 2
+    assert out[0].to_image_content().mimeType == "image/png"
+    assert "Молоко" in out[1] and "99.0" in out[1]
+    assert seen.url == "https://img/x/600x600"
+
+
+def test_product_photo_clamps_size(monkeypatch):
+    seen = _photo_env(monkeypatch, {"image": "https://img/x/600x600", "title": "T", "price": 1.0})
+    asyncio.run(guard.product_photo("pid", size=5000))
+    assert seen.url == "https://img/x/1200x1200"
+
+
+def test_product_photo_without_photo_is_a_clear_refusal(monkeypatch):
+    _photo_env(monkeypatch, {"title": "T"})
+    out = asyncio.run(guard.product_photo("pid"))
+    assert out["ok"] is False and "no photo" in out["error"]
+
+
+def test_photo_request_prefers_universally_supported_formats():
+    assert "image/png" in guard._IMAGE_UA["Accept"]
+    assert "webp" not in guard._IMAGE_UA["Accept"]

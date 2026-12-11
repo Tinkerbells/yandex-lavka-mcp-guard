@@ -112,10 +112,15 @@ Authorization: Bearer $LAVKA_MCP_TOKEN
 `get_category_group`, `get_category_products`, `view_cart`, `add_to_cart`,
 `update_cart_item`, `clear_cart`, `checkout_preview`, `cancel_order`,
 `list_payment_methods`, `set_payment_method`, `active_orders`, `order_history`,
-`get_order`, `confirm_order`, `order_approval_status`.
+`get_order`, `confirm_order`, `order_approval_status`, `product_photo`.
 
 `confirm_order` — единственный инструмент, который списывает деньги; он и
 заменён. Остальное — upstream.
+
+`product_photo(product_id, size=600)` — картинка товара прямо в ответе MCP
+(`image/png`, до 8 МБ), чтобы агент показал её в чате. Плюс каждый товар из
+`search_products` / `get_product` несёт `image` — прямой URL с нужным размером.
+Скачивает сервис, а не агент: DNS/прокси клиента тут не участвуют.
 
 `payment_status: "wait_user_action"` в ответе на заказ означает 3-D Secure:
 отдайте человеку `redirect_url`.
