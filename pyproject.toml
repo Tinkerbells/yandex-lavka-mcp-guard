@@ -1,0 +1,27 @@
+[project]
+name = "lavka-guard"
+version = "0.1.0"
+description = "Yandex Lavka MCP with an out-of-band human approval before any charge"
+requires-python = ">=3.12"
+dependencies = [
+    # Pinned: the guard overrides a specific upstream tool set. Bumping means
+    # re-checking that confirm_order is still the only charging tool.
+    "yandex-lavka-mcp==0.1.6",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0"]
+
+[project.scripts]
+lavka-guard = "lavka_guard.__main__:main"
+lavka-approve = "lavka_guard.approve_cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/lavka_guard"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

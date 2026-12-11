@@ -1,0 +1,28 @@
+# Сервис целиком; секреты — в .env рядом (LAVKA_MCP_TOKEN=...).
+services:
+  lavka-mcp:
+    build: .
+    image: lavka-mcp-guard
+    container_name: lavka-mcp
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      LAVKA_MCP_TRANSPORT: streamable-http
+      YANDEX_LAVKA_MCP_CONFIG_DIR: /data/config
+      LAVKA_APPROVAL_FILE: /data/approvals.json
+      YANDEX_LAVKA_MCP_HOST: 0.0.0.0
+    env_file:
+      - path: ./.env
+        required: false
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - lavka-data:/data
+
+volumes:
+  lavka-data:
